@@ -11,7 +11,7 @@ class MainApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      debugShowCheckedModeBanner: false, // 👈 เพิ่มบรรทัดนี้
+      debugShowCheckedModeBanner: false, // Remove debug banner
       initialRoute: "/pageone",
       routes: {"/pageone": (context) => const PageOne()},
     );
