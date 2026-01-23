@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:herbalsteam_care/inputdata.dart';
 import 'package:herbalsteam_care/pageone.dart';
 
 void main() {
@@ -13,7 +14,10 @@ class MainApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false, // Remove debug banner
       initialRoute: "/pageone",
-      routes: {"/pageone": (context) => const PageOne()},
+      routes: {
+        "/pageone": (context) => const PageOne(),
+        "/inputdata": (context) => const Inputdata(),
+      },
     );
   }
 }
