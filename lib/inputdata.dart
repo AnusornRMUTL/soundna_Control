@@ -70,6 +70,9 @@ class _InputdataState extends State<Inputdata> {
   bool _showAfterEvaluate = false;
   final _afterEvaluateKey = GlobalKey();
 
+  // เพิ่มตัวแปรเก็บคนที่เลือก (ใน _InputdataState)
+  int _selectedPerson = 1; // 1 = บุคคลที่ 1, 2 = บุคคลที่ 2
+
   @override
   void initState() {
     super.initState();
@@ -174,6 +177,30 @@ class _InputdataState extends State<Inputdata> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // =========================
+              // ✅ เลือกบุคคล (อยู่บนสุด)
+              // =========================
+              Row(
+                children: [
+                  Expanded(
+                    child: _personSelectCard(
+                      title: 'บุคคลที่ 1',
+                      selected: _selectedPerson == 1,
+                      onTap: () => setState(() => _selectedPerson = 1),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _personSelectCard(
+                      title: 'บุคคลที่ 2',
+                      selected: _selectedPerson == 2,
+                      onTap: () => setState(() => _selectedPerson = 2),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // =========================
               // ✅ ส่วนที่ 1
               // =========================
               _sectionCard(
@@ -269,7 +296,7 @@ class _InputdataState extends State<Inputdata> {
                 height: 50,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: kPrimary2,
+                    backgroundColor: const Color.fromARGB(255, 2, 89, 143),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -384,7 +411,7 @@ class _InputdataState extends State<Inputdata> {
                   height: 48,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: kPrimary2,
+                      backgroundColor: const Color.fromARGB(255, 2, 89, 143),
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -397,7 +424,7 @@ class _InputdataState extends State<Inputdata> {
                       );
                     },
                     child: const Text(
-                      'ไปหน้าถัดไป',
+                      'ยืนยันผลการเลือก',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -597,7 +624,7 @@ class _InputdataState extends State<Inputdata> {
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: isSelected ? Colors.red.shade700 : kBorder,
-          width: isSelected ? 2 : 1,
+          width: isSelected ? 0.8 : 0.8,
         ),
       ),
       child: Padding(
@@ -605,7 +632,7 @@ class _InputdataState extends State<Inputdata> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.error, size: 30, color: Colors.red.shade700),
+            Icon(Icons.error, size: 30, color: Colors.red.shade400),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -741,6 +768,47 @@ class _InputdataState extends State<Inputdata> {
     );
   }
 
+  Widget _personSelectCard({
+    required String title,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Card(
+        color: selected ? const Color(0xFFE6F4EA) : kCardBg,
+        elevation: selected ? 3 : 1.5,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: selected ? kPrimary2 : kBorder,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          child: Row(
+            children: [
+              Icon(Icons.person, color: selected ? kPrimary2 : Colors.black54),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (selected) Icon(Icons.check_circle, color: kPrimary2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildField({
     required String label,
     required TextEditingController controller,
@@ -767,7 +835,11 @@ class NextPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('หน้าถัดไป'),
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text(
+          'ส่งผลการเลือกโปรแกรม',
+          style: TextStyle(fontSize: 24, color: Colors.white),
+        ),
         backgroundColor: const Color.fromARGB(255, 2, 90, 6),
       ),
       body: const Center(child: Text('หน้านี้ไว้แสดงผล/ขั้นตอนถัดไป')),
