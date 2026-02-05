@@ -70,8 +70,25 @@ class _InputdataState extends State<Inputdata> {
   bool _showAfterEvaluate = false;
   final _afterEvaluateKey = GlobalKey();
 
-  // เพิ่มตัวแปรเก็บคนที่เลือก (ใน _InputdataState)
+  // ✅ (NEW) key สำหรับ “การ์ดสรุปผลการเลือก” เพื่อเลื่อนลงไปหาได้ถูกต้อง
+  final _confirmCardKey = GlobalKey();
+
+  // เลือกบุคคล
   int _selectedPerson = 1; // 1 = บุคคลที่ 1, 2 = บุคคลที่ 2
+
+  // =========================
+  // ✅ สถานะผลประเมิน + เหตุผลไม่ผ่าน (แบบรายการ)
+  // =========================
+  bool? _evaluationPass; // null = ยังไม่ประเมิน, true/false = ผลประเมิน
+  String _failReason = '';
+
+  // =========================
+  // ✅ ผลสรุปหลัง “ยืนยันผลการเลือก”
+  // =========================
+  bool _showConfirmCard = false;
+  String _personSendValue = ''; // "1" or "2"
+  String _timePlanSendValue = ''; // "1" or "2" or "3"
+  String _sentPayloadText = ''; // เช่น "1 - 3" แสดงสีน้ำเงิน (เมื่อกดส่งข้อมูล)
 
   @override
   void initState() {
@@ -120,7 +137,7 @@ class _InputdataState extends State<Inputdata> {
     super.dispose();
   }
 
-  // ====== ส่วนที่ 3: ประเมินผล ======
+  // ====== ตรวจครบส่วนที่ 1 ======
   bool _hasBasicInfoComplete() {
     return _nameCtrl.text.trim().isNotEmpty &&
         _ageCtrl.text.trim().isNotEmpty &&
@@ -131,12 +148,100 @@ class _InputdataState extends State<Inputdata> {
         _tempCtrl.text.trim().isNotEmpty;
   }
 
-  bool _hasAnyYesInSection2() {
-    return _answers.values.any((v) => v == 'yes');
+  // ====== ต้องเลือกคำตอบครบ 1–21 ======
+  bool _hasAllAnswersSelected() {
+    for (int i = 1; i <= 21; i++) {
+      if (_answers[i] == null) return false;
+    }
+    return true;
   }
 
+  // ====== คืนรายการข้อ 1–20 ที่ตอบ “ใช่” ======
+  List<int> _yesQuestions1to20() {
+    final List<int> list = [];
+    for (int i = 1; i <= 20; i++) {
+      if (_answers[i] == 'yes') list.add(i);
+    }
+    return list;
+  }
+
+  // ====== กดปุ่มประเมินผล ======
   void _onEvaluate() {
-    setState(() => _showAfterEvaluate = true);
+    if (!_hasBasicInfoComplete()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'กรุณากรอกข้อมูล "ส่วนที่ 1" ให้ครบทุกช่องก่อนประเมินผล',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (_bmiValue == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'กรุณากรอกน้ำหนักและส่วนสูงให้ถูกต้อง เพื่อคำนวณ BMI ก่อนประเมินผล',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (!_hasAllAnswersSelected()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'กรุณาตอบแบบคัดกรอง "ส่วนที่ 2" ให้ครบทุกข้อ (1–21) ก่อนประเมินผล',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final bool failByBmi = _bmiValue! > 40.0;
+    final yesList = _yesQuestions1to20();
+    final bool failByYes1to20 = yesList.isNotEmpty;
+
+    final bool pass = (!failByBmi) && (!failByYes1to20);
+
+    final List<String> reasons = [];
+    if (failByBmi) {
+      reasons.add('BMI มากกว่า 40 (BMI = ${_bmiValue!.toStringAsFixed(2)})');
+    }
+    if (failByYes1to20) {
+      reasons.add('ข้อ 1–20 มีการตอบ “ใช่” ในข้อ: ${yesList.join(', ')}');
+    }
+
+    int? autoTimePlan;
+    if (pass) {
+      final age = int.tryParse(_ageCtrl.text.trim());
+      final q21 = _answers[21];
+      final bool ageOver70 = (age != null && age > 70);
+
+      if (ageOver70 || q21 == 'yes') {
+        autoTimePlan = 1;
+      } else if (q21 == 'no') {
+        autoTimePlan = 2;
+      }
+    }
+
+    setState(() {
+      _evaluationPass = pass;
+      _failReason = reasons.join('\n');
+      _showAfterEvaluate = true;
+
+      // รีเซ็ตผลยืนยันเดิมทุกครั้งที่ประเมินใหม่
+      _showConfirmCard = false;
+      _sentPayloadText = '';
+      _personSendValue = '';
+      _timePlanSendValue = '';
+
+      if (autoTimePlan != null) {
+        _selectedTimePlan = autoTimePlan;
+      }
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _afterEvaluateKey.currentContext;
@@ -151,15 +256,93 @@ class _InputdataState extends State<Inputdata> {
     });
   }
 
+  // =========================
+  // ✅ กดปุ่ม “ยืนยันผลการเลือก”
+  // =========================
+  void _onConfirmSelection() {
+    if (_evaluationPass != true) return;
+
+    if (_selectedProgram == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('กรุณาเลือกโปรแกรมใน "ส่วนที่ 4" ก่อน')),
+      );
+      return;
+    }
+
+    if (_selectedTimePlan == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('กรุณาเลือกระยะเวลาใน "ส่วนที่ 5" ก่อน')),
+      );
+      return;
+    }
+
+    final plan = _timePlanDetail(_selectedTimePlan!);
+    if (plan == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('ไม่พบแผนเวลา (ส่วนที่ 5)')));
+      return;
+    }
+
+    setState(() {
+      _personSendValue = (_selectedPerson == 1) ? '1' : '2';
+      _timePlanSendValue = plan.value;
+
+      _showConfirmCard = true;
+      _sentPayloadText = ''; // reset ทุกครั้งที่ยืนยันใหม่
+    });
+
+    // ✅ เลื่อนลงไปหา “การ์ดสรุปผลการเลือก” (ไม่ใช่ _afterEvaluateKey)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _confirmCardKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeInOut,
+          alignment: 0.1,
+        );
+      }
+    });
+  }
+
+  // =========================
+  // ✅ รายละเอียดแผนเวลา (ส่วนที่ 5)
+  // =========================
+  _TimePlan? _timePlanDetail(int selected) {
+    switch (selected) {
+      case 1:
+        return const _TimePlan(
+          value: '1',
+          title: 'ลูกค้าอบไอน้ำครั้งแรก / อ้วน / อายุมาก',
+          line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
+          line3: '5/(3)   5/(3)   10/(5)   10/(5)',
+        );
+      case 2:
+        return const _TimePlan(
+          value: '2',
+          title: 'ลูกค้าอบไอน้ำครั้งแรก / ร่างกายพร้อมสำหรับอบไอน้ำ',
+          line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
+          line3: '10/(5)   10/(5)   10/(5)',
+        );
+      case 3:
+        return const _TimePlan(
+          value: '3',
+          title: 'ลูกค้าอบไอน้ำเป็นประจำ / ร่างกายพร้อมสำหรับอบไอน้ำ',
+          line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
+          line3: '15/(5)   15/(5)',
+        );
+      default:
+        return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final bmiText = _bmiValue == null ? '-' : _bmiValue!.toStringAsFixed(2);
     final bmiCate = _bmiValue == null
         ? 'กรอกน้ำหนักและส่วนสูงเพื่อคำนวณ'
         : _bmiCategoryThai(_bmiValue!);
-
-    final bool pass = _hasBasicInfoComplete() && !_hasAnyYesInSection2();
-    final String failReason = 'เพราะ......................................';
 
     return Scaffold(
       appBar: AppBar(
@@ -176,9 +359,6 @@ class _InputdataState extends State<Inputdata> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // =========================
-              // ✅ เลือกบุคคล (อยู่บนสุด)
-              // =========================
               Row(
                 children: [
                   Expanded(
@@ -200,9 +380,6 @@ class _InputdataState extends State<Inputdata> {
               ),
               const SizedBox(height: 12),
 
-              // =========================
-              // ✅ ส่วนที่ 1
-              // =========================
               _sectionCard(
                 title: 'ส่วนที่ 1  ข้อมูลด้านสุขภาพ',
                 child: Column(
@@ -266,9 +443,6 @@ class _InputdataState extends State<Inputdata> {
 
               const SizedBox(height: 14),
 
-              // =========================
-              // ✅ ส่วนที่ 2
-              // =========================
               _sectionCard(
                 title: 'ส่วนที่ 2  ข้อมูลด้านความพร้อมของร่างกายเบื้องต้น',
                 child: ListView.separated(
@@ -289,9 +463,6 @@ class _InputdataState extends State<Inputdata> {
 
               const SizedBox(height: 16),
 
-              // =========================
-              // ✅ ปุ่มประเมินผล
-              // =========================
               SizedBox(
                 height: 50,
                 child: ElevatedButton.icon(
@@ -313,9 +484,6 @@ class _InputdataState extends State<Inputdata> {
 
               const SizedBox(height: 16),
 
-              // =========================
-              // ✅ ส่วนท้าย: 3,4,5
-              // =========================
               if (_showAfterEvaluate) ...[
                 Container(key: _afterEvaluateKey),
 
@@ -323,11 +491,15 @@ class _InputdataState extends State<Inputdata> {
                   title: 'ส่วนที่ 3  ผลการคัดกรองสุขภาพ',
                   child: Column(
                     children: [
-                      _buildResultCardPass(isSelected: pass),
+                      _buildResultCardPass(
+                        isSelected: _evaluationPass == true,
+                        enabled: _evaluationPass == true,
+                      ),
                       const SizedBox(height: 10),
                       _buildResultCardFail(
-                        isSelected: !pass,
-                        reason: failReason,
+                        isSelected: _evaluationPass == false,
+                        enabled: _evaluationPass == false,
+                        reason: _evaluationPass == false ? _failReason : '',
                       ),
                     ],
                   ),
@@ -335,107 +507,268 @@ class _InputdataState extends State<Inputdata> {
 
                 const SizedBox(height: 14),
 
-                // =========================
-                // ✅ ส่วนที่ 4 (แก้เป็น RadioGroup)
-                // =========================
-                _sectionCard(
-                  title: 'ส่วนที่ 4  การเลือกโปรแกรมรับบริการ',
-                  child: RadioGroup<int>(
-                    groupValue: _selectedProgram,
-                    onChanged: (v) => setState(() => _selectedProgram = v),
-                    child: Column(
-                      children: [
-                        _buildRadioCardV2(
-                          value: 1,
-                          title: 'การบริบาลหญิงหลังคลอดด้วยการอบไอน้ำสมุนไพร',
-                          lines: const [
-                            '* คลอดปกติ สามารถทําการอบไอน้ำสมุนไพรได้ในช่วงหลังคลอด 7-30 วัน',
-                            '* ผ่าตัดคลอด ทําการอบไอน้ำสมุนไพรได้ในช่วงหลังคลอดเกิน 1 เดือน (แผลผ่าตัดหายแล้ว)',
-                          ],
-                        ),
-                        _buildRadioCardV2(
-                          value: 2,
-                          title: 'การอบไอน้ำสมุนไพรเพื่อการผ่อนคลาย',
-                        ),
-                        _buildRadioCardV2(
-                          value: 3,
-                          title:
-                              'การอบไอน้ำสมุนไพรเพื่อผ่อนคลายระบบทางเดินหายใจ',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-
-                // =========================
-                // ✅ ส่วนที่ 5 (แก้เป็น RadioGroup)
-                // =========================
-                _sectionCard(
-                  title:
-                      'ส่วนที่ 5  เลือกระยะเวลาการอบไอน้ำสมุนไพร (รวมเวลาการอบไอน้ำ 30 นาที)',
-                  child: RadioGroup<int>(
-                    groupValue: _selectedTimePlan,
-                    onChanged: (v) => setState(() => _selectedTimePlan = v),
-                    child: Column(
-                      children: [
-                        _buildTimePlanCardV2(
-                          value: 1,
-                          line1: 'ลูกค้าอบไอน้ำครั้งแรก / อ้วน / อายุมาก',
-                          line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
-                          line3: '5/(3)   5/(3)   10/(5)   10/(5)',
-                        ),
-                        _buildTimePlanCardV2(
-                          value: 2,
-                          line1:
-                              'ลูกค้าอบไอน้ำครั้งแรก / ร่างกายพร้อมสำหรับอบไอน้ำ',
-                          line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
-                          line3: '10/(5)   10/(5)   10/(5)',
-                        ),
-                        _buildTimePlanCardV2(
-                          value: 3,
-                          line1:
-                              'ลูกค้าอบไอน้ำเป็นประจำ / ร่างกายพร้อมสำหรับอบไอน้ำ',
-                          line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
-                          line3: '15/(5)   15/(5)',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 16),
-
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color.fromARGB(255, 2, 89, 143),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const NextPage()),
-                      );
-                    },
-                    child: const Text(
-                      'ยืนยันผลการเลือก',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+                if (_evaluationPass == true) ...[
+                  _sectionCard(
+                    title: 'ส่วนที่ 4  การเลือกโปรแกรมรับบริการ',
+                    child: RadioGroup<int>(
+                      groupValue: _selectedProgram,
+                      onChanged: (v) => setState(() => _selectedProgram = v),
+                      child: Column(
+                        children: [
+                          _buildRadioCardV2(
+                            value: 1,
+                            title: 'การบริบาลหญิงหลังคลอดด้วยการอบไอน้ำสมุนไพร',
+                            lines: const [
+                              '* คลอดปกติ สามารถทําการอบไอน้ำสมุนไพรได้ในช่วงหลังคลอด 7-30 วัน',
+                              '* ผ่าตัดคลอด ทําการอบไอน้ำสมุนไพรได้ในช่วงหลังคลอดเกิน 1 เดือน (แผลผ่าตัดหายแล้ว)',
+                            ],
+                          ),
+                          _buildRadioCardV2(
+                            value: 2,
+                            title: 'การอบไอน้ำสมุนไพรเพื่อการผ่อนคลาย',
+                          ),
+                          _buildRadioCardV2(
+                            value: 3,
+                            title:
+                                'การอบไอน้ำสมุนไพรเพื่อผ่อนคลายระบบทางเดินหายใจ',
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
+
+                  const SizedBox(height: 14),
+
+                  _sectionCard(
+                    title:
+                        'ส่วนที่ 5  เลือกระยะเวลาการอบไอน้ำสมุนไพร (รวมเวลาการอบไอน้ำ 30 นาที)',
+                    child: RadioGroup<int>(
+                      groupValue: _selectedTimePlan,
+                      onChanged: (v) => setState(() => _selectedTimePlan = v),
+                      child: Column(
+                        children: [
+                          _buildTimePlanCardV2(
+                            value: 1,
+                            line1: 'ลูกค้าอบไอน้ำครั้งแรก / อ้วน / อายุมาก',
+                            line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
+                            line3: '5/(3)   5/(3)   10/(5)   10/(5)',
+                          ),
+                          _buildTimePlanCardV2(
+                            value: 2,
+                            line1:
+                                'ลูกค้าอบไอน้ำครั้งแรก / ร่างกายพร้อมสำหรับอบไอน้ำ',
+                            line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
+                            line3: '10/(5)   10/(5)   10/(5)',
+                          ),
+                          _buildTimePlanCardV2(
+                            value: 3,
+                            line1:
+                                'ลูกค้าอบไอน้ำเป็นประจำ / ร่างกายพร้อมสำหรับอบไอน้ำ',
+                            line2: 'ระยะเวลาอบไอน้ำ/(เวลาพัก) นาที',
+                            line3: '15/(5)   15/(5)',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color.fromARGB(255, 2, 89, 143),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _onConfirmSelection,
+                      child: const Text(
+                        'ยืนยันผลการเลือก',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  if (_showConfirmCard) ...[
+                    const SizedBox(height: 14),
+
+                    // ✅ จุดยึดสำหรับเลื่อน (ให้เลื่อนมาหาการ์ดสรุปถูกต้อง)
+                    Container(key: _confirmCardKey),
+
+                    _buildConfirmResultCard(),
+                  ],
+                ],
               ],
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  // =========================
+  // ✅ Card แสดงผล + ปุ่ม ส่งข้อมูล/ยกเลิก
+  // =========================
+  Widget _buildConfirmResultCard() {
+    final personText = (_selectedPerson == 1)
+        ? 'บุคคลที่ 1 / ห้องที่ 1'
+        : 'บุคคลที่ 2 / ห้องที่ 2';
+
+    final plan = (_selectedTimePlan == null)
+        ? null
+        : _timePlanDetail(_selectedTimePlan!);
+
+    return Card(
+      color: kCardBg,
+      elevation: 2.5,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: kBorder, width: 1),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'สรุปผลการเลือก',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+
+            Text(
+              'ส่วนที่ 1: $personText',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+
+            const Text(
+              'ส่วนที่ 2: แผนเวลาอบไอน้ำสมุนไพรที่เลือก',
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+
+            if (plan != null)
+              _miniBox(title: plan.title, line2: plan.line2, line3: plan.line3)
+            else
+              const Text(
+                '- ยังไม่ได้เลือกแผนเวลา',
+                style: TextStyle(fontSize: 14, color: Colors.black54),
+              ),
+
+            const SizedBox(height: 12),
+
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kPrimary2,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () {
+                      final personValue = (_selectedPerson == 1) ? '1' : '2';
+                      final timeValue = plan?.value ?? '';
+                      final payload = '$personValue - $timeValue';
+
+                      setState(() {
+                        _personSendValue = personValue;
+                        _timePlanSendValue = timeValue;
+                        _sentPayloadText = payload;
+                      });
+                    },
+                    child: const Text(
+                      'ส่งข้อมูล',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade700,
+                      side: BorderSide(color: Colors.red.shade300),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        _showConfirmCard = false;
+                        _sentPayloadText = '';
+                        _personSendValue = '';
+                        _timePlanSendValue = '';
+                      });
+                    },
+                    child: const Text(
+                      'ยกเลิก',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            if (_sentPayloadText.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'ข้อมูลที่ส่ง: $_sentPayloadText',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.blue,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniBox({
+    required String title,
+    required String line2,
+    required String line3,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FBF9),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kBorder, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            line2,
+            style: const TextStyle(fontSize: 13.5, color: Colors.black54),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            line3,
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+          ),
+        ],
       ),
     );
   }
@@ -488,9 +821,6 @@ class _InputdataState extends State<Inputdata> {
     );
   }
 
-  // =========================================================
-  // ✅ (แก้แล้ว) Radio card V2: ไม่ใช้ groupValue/onChanged แล้ว
-  // =========================================================
   Widget _buildRadioCardV2({
     required int value,
     required String title,
@@ -537,9 +867,6 @@ class _InputdataState extends State<Inputdata> {
     );
   }
 
-  // =========================================================
-  // ✅ (แก้แล้ว) TimePlan card V2: ไม่ใช้ groupValue/onChanged แล้ว
-  // =========================================================
   Widget _buildTimePlanCardV2({
     required int value,
     required String line1,
@@ -584,30 +911,43 @@ class _InputdataState extends State<Inputdata> {
     );
   }
 
-  Widget _buildResultCardPass({required bool isSelected}) {
+  Widget _buildResultCardPass({
+    required bool isSelected,
+    required bool enabled,
+  }) {
+    final iconColor = enabled ? Colors.green.shade700 : Colors.grey.shade400;
+    final textColor = enabled ? Colors.black : Colors.black38;
+
     return Card(
       color: kCardBg,
-      elevation: isSelected ? 3 : 1,
+      elevation: enabled ? 3 : 0.5,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isSelected ? Colors.green.shade700 : kBorder,
-          width: isSelected ? 2 : 1,
+          color: enabled ? Colors.green.shade700 : kBorder,
+          width: enabled ? 2 : 1,
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Icon(Icons.verified, size: 30, color: Colors.green.shade700),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Text(
-                'ผ่าน: เข้ารับการอบไอน้ำสมุนไพรได้',
-                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.45,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Icon(Icons.verified, size: 30, color: iconColor),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'ผ่าน: เข้ารับการอบไอน้ำสมุนไพรได้',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -615,49 +955,87 @@ class _InputdataState extends State<Inputdata> {
 
   Widget _buildResultCardFail({
     required bool isSelected,
+    required bool enabled,
     required String reason,
   }) {
+    final iconColor = enabled ? Colors.red.shade700 : Colors.grey.shade400;
+    final titleColor = enabled ? Colors.black : Colors.black38;
+
+    final List<String> lines = reason
+        .split('\n')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
     return Card(
       color: kCardBg,
-      elevation: isSelected ? 3 : 1,
+      elevation: enabled ? 3 : 0.5,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isSelected ? Colors.red.shade700 : kBorder,
-          width: isSelected ? 0.8 : 0.8,
+          color: enabled ? Colors.red.shade700 : kBorder,
+          width: enabled ? 2 : 1,
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.error, size: 30, color: Colors.red.shade400),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'ไม่ผ่าน: ไม่แนะนำให้เข้ารับการอบไอน้ำสมุนไพร',
-                    style: TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.bold,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.45,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error, size: 30, color: iconColor),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ไม่ผ่าน: ไม่แนะนำให้เข้ารับการอบไอน้ำสมุนไพร',
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.bold,
+                        color: titleColor,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    reason,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Colors.black54,
-                      height: 1.35,
-                    ),
-                  ),
-                ],
+                    if (enabled) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'เหตุผลที่ไม่ผ่าน:',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ...lines.map(
+                        (t) => Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('• ', style: TextStyle(fontSize: 14)),
+                              Expanded(
+                                child: Text(
+                                  t,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.black54,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -740,9 +1118,8 @@ class _InputdataState extends State<Inputdata> {
                 ],
                 emptySelectionAllowed: true,
                 selected: selected,
-                onSelectionChanged: (newSelection) {
-                  onChanged(newSelection.isEmpty ? null : newSelection.first);
-                },
+                onSelectionChanged: (newSelection) =>
+                    onChanged(newSelection.isEmpty ? null : newSelection.first),
               ),
             ),
           ],
@@ -826,6 +1203,23 @@ class _InputdataState extends State<Inputdata> {
       ),
     );
   }
+}
+
+// =========================
+// ✅ model ย่อยสำหรับแผนเวลา
+// =========================
+class _TimePlan {
+  final String value; // "1"/"2"/"3" สำหรับส่ง
+  final String title;
+  final String line2;
+  final String line3;
+
+  const _TimePlan({
+    required this.value,
+    required this.title,
+    required this.line2,
+    required this.line3,
+  });
 }
 
 class NextPage extends StatelessWidget {
