@@ -681,7 +681,7 @@ class _InputdataState extends State<Inputdata> {
                     onPressed: () {
                       final personValue = (_selectedPerson == 1) ? '1' : '2';
                       final timeValue = plan?.value ?? '';
-                      final payload = '$personValue - $timeValue';
+                      final payload = '$personValue,$timeValue';
 
                       setState(() {
                         _personSendValue = personValue;
