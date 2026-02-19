@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:herbalsteam_care/mqtt_service.dart'; // Import MQTT Service
 
 class Inputdata extends StatefulWidget {
   const Inputdata({super.key});
@@ -89,12 +90,90 @@ class _InputdataState extends State<Inputdata> {
   String _personSendValue = ''; // "1" or "2"
   String _timePlanSendValue = ''; // "1" or "2" or "3"
   String _sentPayloadText = ''; // เช่น "1 - 3" แสดงสีน้ำเงิน (เมื่อกดส่งข้อมูล)
+  // =========================
+  // ✅ MQTT State
+  // =========================
+  final _mqttService = MqttService();
+  String _mqttBroker = '10.248.159.50'; // Default broker
+  int _mqttPort = 9001; // Default WebSocket port
+  String _mqttCheckStatus = "Disconnected";
+  Color _mqttStatusColor = Colors.red;
 
   @override
   void initState() {
     super.initState();
     _weightCtrl.addListener(_recalcBMI);
     _heightCtrl.addListener(_recalcBMI);
+    
+    // Listen to MQTT status changes
+    _mqttService.statusStream.listen((status) {
+      if (!mounted) return;
+      setState(() {
+        _mqttCheckStatus = status;
+        if (status == "Connected") {
+          _mqttStatusColor = Colors.green;
+        } else if (status.startsWith("Connecting")) {
+            _mqttStatusColor = Colors.orange;
+        } else {
+          _mqttStatusColor = Colors.red;
+        }
+      });
+    });
+    
+    // Auto-connect on start
+    _connectMQTT();
+  }
+
+  void _connectMQTT() {
+    if (_mqttService.isConnected) {
+        _mqttService.disconnect();
+    }
+    _mqttService.connect(_mqttBroker, _mqttPort);
+  }
+
+  void _showMqttSettingsDialog() {
+    final ipCtrl = TextEditingController(text: _mqttBroker);
+    final portCtrl = TextEditingController(text: _mqttPort.toString());
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text("ตั้งค่า MQTT Broker"),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: ipCtrl,
+                decoration: const InputDecoration(labelText: "Broker IP"),
+              ),
+              TextField(
+                controller: portCtrl,
+                decoration: const InputDecoration(labelText: "Port (WebSocket)"),
+                keyboardType: TextInputType.number,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text("ยกเลิก"),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                setState(() {
+                  _mqttBroker = ipCtrl.text.trim();
+                  _mqttPort = int.tryParse(portCtrl.text.trim()) ?? 9001;
+                });
+                _connectMQTT();
+                Navigator.pop(context);
+              },
+              child: const Text("บันทึก & เชื่อมต่อ"),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   // ====== BMI ======
@@ -352,6 +431,32 @@ class _InputdataState extends State<Inputdata> {
           style: TextStyle(fontSize: 24, color: Colors.white),
         ),
         backgroundColor: kPrimary,
+        actions: [
+          // MQTT Request Status Indicator
+          Container(
+             margin: const EdgeInsets.symmetric(horizontal: 8),
+             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+             decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(12)
+             ),
+             child: Row(
+               children: [
+                 Icon(Icons.circle, color: _mqttStatusColor, size: 14),
+                 const SizedBox(width: 6),
+                 Text(
+                   _mqttCheckStatus, 
+                   style: const TextStyle(fontSize: 12, color: Colors.white)
+                 ),
+               ],
+             )
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: "ตั้งค่า MQTT",
+            onPressed: _showMqttSettingsDialog,
+          )
+        ],
       ),
       body: SingleChildScrollView(
         child: Padding(
@@ -682,6 +787,9 @@ class _InputdataState extends State<Inputdata> {
                       final personValue = (_selectedPerson == 1) ? '1' : '2';
                       final timeValue = plan?.value ?? '';
                       final payload = '$personValue,$timeValue';
+
+                      // Send MQTT
+                      _mqttService.publish("home/timer/esp32_1/set", payload);
 
                       setState(() {
                         _personSendValue = personValue;
