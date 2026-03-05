@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:herbalsteam_care/mqtt_service.dart'; // Import MQTT Service
+import 'package:herbalsteam_care/status_page.dart'; // Import Status Page
+import 'package:url_launcher/url_launcher.dart'; // Import url_launcher
 
 class Inputdata extends StatefulWidget {
   const Inputdata({super.key});
@@ -796,6 +798,10 @@ class _InputdataState extends State<Inputdata> {
                         _timePlanSendValue = timeValue;
                         _sentPayloadText = payload;
                       });
+
+                      // นำทางไปหน้า Status Page (เปิด Tab ใหม่)
+                      final Uri url = Uri.parse('/status'); 
+                      launchUrl(url, webOnlyWindowName: '_blank');
                     },
                     child: const Text(
                       'ส่งข้อมูล',
